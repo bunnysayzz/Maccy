@@ -160,7 +160,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       if let removedItemIndex {
         cleanup(all[removedItemIndex])
       }
-      Storage.shared.context.delete(existingHistoryItem)
+      deleteItemAndContents(existingHistoryItem)
       if let removedItemIndex {
         all.remove(at: removedItemIndex)
       }
@@ -256,6 +256,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       sessionLog.removeAll()
       items = all
 
+      // Batch deletes bypass SwiftData's cascade rule, so the contents must be
+      // removed explicitly, otherwise their payloads stay in the store.
+      try? Storage.shared.context.delete(model: HistoryItemContent.self)
       try? Storage.shared.context.delete(model: HistoryItem.self)
       Storage.shared.context.processPendingChanges()
       try? Storage.shared.context.save()
@@ -268,13 +271,26 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
   }
 
+  /// Deletes an item together with its contents. SwiftData's cascade delete
+  /// rule is not applied reliably on macOS, so deleted items used to leave
+  /// orphaned HistoryItemContent rows behind (item == NULL) and their payloads
+  /// stayed in the store forever. The contents are deleted explicitly to make
+  /// the eviction path independent of the framework's cascade behaviour.
+  @MainActor
+  private func deleteItemAndContents(_ item: HistoryItem) {
+    for content in item.contents {
+      Storage.shared.context.delete(content)
+    }
+    Storage.shared.context.delete(item)
+  }
+
   @MainActor
   func delete(_ item: HistoryItemDecorator?) {
     guard let item else { return }
 
     cleanup(item)
     withLogging("Removing history item") {
-      Storage.shared.context.delete(item.item)
+      deleteItemAndContents(item.item)
       Storage.shared.context.processPendingChanges()
       try? Storage.shared.context.save()
     }

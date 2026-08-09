@@ -229,6 +229,34 @@ class HistoryTests: XCTestCase {
     XCTAssertFalse(history.items.contains(items[5]))
   }
 
+  func testEvictionDeletesContents() {
+    // Regression test for https://github.com/p0deje/Maccy/issues/1496:
+    // evicted items used to leave orphaned HistoryItemContent rows behind
+    // because SwiftData's cascade delete is not reliably applied on macOS,
+    // growing Storage.sqlite without bound.
+    for index in 0..<Defaults[.size] {
+      history.add(historyItem(String(index)))
+    }
+
+    // Adding one more evicts the oldest unpinned item.
+    history.add(historyItem("overflow"))
+
+    let contents = (try? Storage.shared.context.fetch(FetchDescriptor<HistoryItemContent>())) ?? []
+    XCTAssertEqual(contents.count, Defaults[.size])
+    XCTAssertEqual(contents.filter { $0.item == nil }.count, 0)
+  }
+
+  func testRemovingDeletesContents() {
+    // Deleting a single item must remove its contents as well, leaving no
+    // orphaned HistoryItemContent rows behind (see #1496).
+    let foo = history.add(historyItem("foo"))
+    history.delete(foo)
+
+    let contents = (try? Storage.shared.context.fetch(FetchDescriptor<HistoryItemContent>())) ?? []
+    XCTAssertEqual(contents.filter { $0.item == nil }.count, 0)
+    XCTAssertEqual(contents.count, 0)
+  }
+
   func testReaddingBottomMostPinnedItemAtFullCapacity() {
     // Regression test for a crash when re-copying (invoking) the bottom-most
     // pinned item while history is at full capacity and pins are sorted to the
